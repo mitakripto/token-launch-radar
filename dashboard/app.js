@@ -1,8 +1,8 @@
 // Token Radar's dashboard. It reads window.RADAR (written beside dashboard/ by main.ts) and
-// renders the ranked board, filters, a per-protocol detail view with the model's own breakdown and
-// the protocol's farm plan, the live-token comps and the fitted model's validation. No network:
-// every byte it shows is in data.js. The page recomputes each row's implied value from the snapshot
-// figures and the fitted parameters, so the code and the board's data are visibly the same arithmetic.
+// renders the ranked board, filters, a per-protocol detail view with the model's breakdown and
+// farm plan, the live-token comps and the model's validation. No network: every byte it shows
+// is in data.js. The page recomputes each row's implied value from the fitted parameters, so
+// the code and the board's data are visibly the same arithmetic.
 (function () {
   'use strict';
 
@@ -42,14 +42,15 @@
     return '$' + n.toFixed(2) + '/h';
   }
 
-  // The fitted model, as the page recomputes it: a guarded ensemble of three components on
-  // one fitted line, combined in log space. A is the core, 10^(a + b log10(tvl) + peerAdj);
-  // B multiplies that base by the hand-set growth (1 + 0.25 x growth) and maturity
-  // (0.70 + 0.30 x maturity) factors; C is 10^(line + c x growth + d x maturity). Every
-  // component carries the plain peer-odds factor 0.6 + 0.8 x odds_base; the implied value
-  // is their geometric mean.
-  // The guard: where the category has no live-token peers (no peer-table entry), C abstains.
-  // The age-decayed odds printed on the row never enter the recompute.
+  // The fitted model, as the page recomputes it: a guarded, stacked ensemble of three
+  // components on one recency-weighted fitted line, combined in log space. A is the core,
+  // 10^(a + b log10(tvl) + peerAdj); B multiplies that base by the hand-set growth
+  // (1 + 0.25 x growth) and maturity (0.70 + 0.30 x maturity) factors; C is
+  // 10^(line + c x growth + d x maturity). Every component carries the plain peer-odds
+  // factor 0.6 + 0.8 x odds_base; the implied value is their stacked weighted mean
+  // (fit.stack_weights, renormalised over the active components).
+  // The guard: where the category has no live-token peers, C abstains. The age-decayed
+  // odds printed on the row never enter the recompute.
   var PEERS = {};
   DATA.peers.forEach(function (p) { PEERS[p.category] = p; });
   function impliedOf(row) {
@@ -66,8 +67,11 @@
     var logB = line + Math.log10(1 + 0.25 * growth) + Math.log10(0.7 + 0.3 * maturity) + logOdds;
     var logC = line + fit.growth_coef * growth + fit.maturity_coef * maturity + logOdds;
     var cActive = !!peer;
+    var sw = fit.stack_weights;
+    var ws = cActive ? [sw.a, sw.b, sw.c] : [sw.a, sw.b];
     var logs = cActive ? [logA, logB, logC] : [logA, logB];
-    var mean = logs.reduce(function (s, x) { return s + x; }, 0) / logs.length;
+    var wsum = ws.reduce(function (s, x) { return s + x; }, 0);
+    var mean = wsum > 0 ? logs.reduce(function (s, x, i) { return s + x * ws[i]; }, 0) / wsum : logs.reduce(function (s, x) { return s + x; }, 0) / logs.length;
     function asImp(l) { return Math.max(1, Math.min(1e14, Math.round(Math.pow(10, l)))); }
     return { implied: asImp(mean), conditional: Math.max(1, Math.round(Math.pow(10, mean - logOdds))), oddsMult: mult, peerAdj: adj, growth: growth, maturity: maturity, compA: asImp(logA), compB: asImp(logB), compC: asImp(logC), cActive: cActive };
   }
@@ -174,7 +178,7 @@
   function lede() {
     return el('section', { class: 'lede' },
       el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
-      el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The early radar adds ' + DATA.early_size + ' pre-token protocols below that floor. Implied value is the value at launch \u2014 what a protocol\u2019s token would be worth if it issued one, fitted from the market caps of protocols whose tokens already trade \u2014 as the geometric mean of three component values (the fitted core, the first model\u2019s hand-set shrinkage, the fitted-coefficient variant), each weighted by how often its category\u2019s peers launched (0.6 + 0.8 x those odds). Where a category has no live-token peers, the fitted component abstains. The age-decayed odds beside it are context only. It is a model, not a promise.' })
+      el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The early radar adds ' + DATA.early_size + ' pre-token protocols below that floor. Implied value is the value at launch \u2014 what a protocol\u2019s token would be worth if it issued one, fitted from protocols whose tokens already trade \u2014 as the stacked weighted mean, in log space, of three component values on one recency-weighted fit, each carrying how often its category\u2019s peers launched (0.6 + 0.8 x those odds). The age-decayed odds beside it are context only. A model, not a promise.' })
     );
   }
 
@@ -194,7 +198,7 @@
     var totalExcluded = a.excluded.reduce(function (n, e) { return n + e.count; }, 0);
     return el('section', { class: 'integrity' },
       el('span', { html: '<b>Integrity:</b> all ' + a.total + ' snapshot protocols accounted for: <b>' + a.ranked + ' ranked</b> (' + a.watchlist + ' watchlist + ' + a.early + ' early), <b>' + a.live + ' live-token</b> set aside with their market caps, <b>' + totalExcluded + ' excluded</b> (' + excluded + '). ' }),
-      el('span', { class: 'ok', text: 'Ranks 1-' + a.ranked + ' - values non-rising - every value carries its 80% range from held-out residuals - every row carries a 6-step farm plan.' })
+      el('span', { class: 'ok', text: 'Ranks 1-' + a.ranked + ' - values non-rising - every value carries its 80% range - every row a 6-step farm plan.' })
     );
   }
 
@@ -283,7 +287,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The value carries the peers\u2019 plain launch odds as a factor; the odds column is those odds decayed by age, printed as context. Select a row for its model breakdown and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The value carries the peers\u2019 plain launch odds as a factor; the odds column is those odds decayed by age, as context. Select a row for its breakdown and farm plan.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -316,7 +320,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. The top 40 by market cap are shown; the full live set of ' + DATA.accounting.live + ' is what the model is fitted on.' }),
+          el('caption', { class: 'sub', text: 'These protocols already trade, so their market cap is a fact, not a model. The top 40 by market cap are shown; the full live set of ' + DATA.accounting.live + ' is what the model is fitted on.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'Mcap / TVL' }))),
           tbody
         )
@@ -340,7 +344,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Each category fitted from its own live-token protocols: the median mcap/TVL multiple, shrunk toward the global median of ' + DATA.fit.global_median_multiple.toFixed(2) + 'x, and the launch odds from the peers at or above the $50M floor.' }),
+          el('caption', { class: 'sub', text: 'Each category fitted from its own live-token protocols: the median mcap/TVL multiple, shrunk toward the global median of ' + DATA.fit.global_median_multiple.toFixed(2) + 'x, and launch odds from peers at or above the $50M floor.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'Live peers' }), el('th', { scope: 'col', text: 'Median multiple' }), el('th', { scope: 'col', text: 'Peer adj (log10)' }), el('th', { scope: 'col', text: 'Launch odds' }), el('th', { scope: 'col', text: 'Peers at floor' }))),
           tbody
         )
@@ -367,20 +371,20 @@
     });
     return el('section', { class: 'panel method' },
       el('h2', { text: 'How the implied value is computed' }),
-      el('p', { class: 'sub', text: 'Every row is scored by one fitted function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'Every row is scored by one fitted function of the snapshot figures. No protocol name is special-cased.' }),
       el('div', { class: 'formula' },
-        'one fit: log10(mcap) = ' + f.intercept + ' + ' + f.slope + ' x log10(tvl) + peerAdj + ' + f.growth_coef + ' x growth + ' + f.maturity_coef + ' x maturity   (R2 ' + f.r2 + ', n = ' + f.n_fit + ' live-token protocols)\n' +
+        'one recency-weighted fit: log10(mcap) = ' + f.intercept + ' + ' + f.slope + ' x log10(tvl) + peerAdj + ' + f.growth_coef + ' x growth + ' + f.maturity_coef + ' x maturity   (R2 ' + f.r2 + ', n = ' + f.n_fit + ' live-token protocols; a listing\u2019s weight halves every 540 days of listing age)\n' +
         'growth = clamp(7d TVL change, -50, 100) / 100; maturity = ln(1 + age_days) / ln(1096), capped at 1; an unknown age takes the fit set\u2019s median age of ' + f.median_fit_age + ' days\n' +
-        'component A = 10^(a + b x log10(tvl) + peerAdj); component B = A\u2019s base x (1 + 0.25 x growth) x (0.70 + 0.30 x maturity); component C = 10^(base + c x growth + d x maturity)\n' +
-        'implied value = round(geometric mean of the active components x (0.6 + 0.8 x peer launch odds)): the board\u2019s number; where a category has no live-token protocol in the fit, C abstains (mean over A and B)\n' +
+        'component A = 10^(a + b x log10(tvl) + peerAdj); B = A\u2019s base x (1 + 0.25 x growth) x (0.70 + 0.30 x maturity); C = 10^(base + c x growth + d x maturity)\n' +
+        'implied value = round(stacked weighted mean of the active components x (0.6 + 0.8 x peer launch odds)): the board\u2019s number; weights ' + f.stack_label + ' (A ' + f.stack_weights.a + ', B ' + f.stack_weights.b + ', C ' + f.stack_weights.c + '), chosen by cross-validation inside the training data alone; where a category has no live-token protocol in the fit, C abstains\n' +
         'range = implied widened by 10^(+/- category band) from held-out residuals\n' +
         'printed launch odds = peer odds x ageFactor(age_days): context beside the value; the age factor is never in it'
       ),
-      el('p', { class: 'sub', text: 'The size curve is a least-squares fit of market cap on TVL across the ' + f.n_fit + ' live-token protocols that carry a positive market cap; the slope below 1 is the sublinear size curve. Each category shifts the line by its median residual, shrunk toward zero, and that peer adjustment enters the regression as a fixed offset. One fit supplies every component: A uses the line and the peer adjustment alone; B multiplies the same base by the first model\u2019s hand-set growth and maturity factors; C instead adds the fitted growth and maturity coefficients (c = ' + f.growth_coef + ' on growth, d = ' + f.maturity_coef + ' on maturity), fitted by the same least squares and held inside [-0.6, 0.6] by the fit itself, so a small training fold cannot turn either term into a lever. The board\u2019s number is the geometric mean of the active components, each weighted by the category\u2019s plain launch odds as the factor 0.6 + 0.8 x odds. The age curve below decays the printed odds and does not touch the value either.' }),
-      el('p', { class: 'sub', text: 'Launch odds are one record printed two ways. The plain share of protocols at or above the $50M floor in the same category that already trade (global ' + fmtOdds(f.global_odds) + '), shrunk toward the global share, is the odds inside the value, as the factor above. The odds printed on each row then decay with age: a survival curve fitted on all ' + f.age_curve.population + ' dated protocols reads the share still pre-token at each age; the oldest protocols put the never-launch floor at ' + Math.round(f.age_curve.s_inf * 100) + '%, and what remains of a protocol\u2019s launch window at its age, relative to the pre-token average, is its age factor: x' + young.factor.toFixed(2) + ' at ' + fmtAge(young.age) + ', x' + old.factor.toFixed(2) + ' at ' + fmtAge(old.age) + '. The longer a protocol has sat pre-token, the less of its launch window is left. That decayed figure is context and ranks the farms; it does not adjust the value any further. Age is the time since the protocol was first listed; an unknown age takes the pre-token median of ' + f.median_pre_age + ' days.' }),
-      el('p', { class: 'sub', text: 'This model is the synthesis of its five predecessors, and it stops choosing between them. The first\u2019s hand-set shrinkage kept the best walk-forward record of the five; the fourth kept only the odds factor on the fitted core and won both head-to-head tournaments; the fifth fitted the growth and maturity coefficients and posted the best cross-validation, but its fitted terms extrapolated worst of all to categories the fit had never seen \u2014 on some, a flat 0.25xTVL rule beat it. So radar-fit-6 averages the three proven forms in log space and adds one guard: where a category has no live-token protocol in the fit set, the fitted component abstains, exactly where it proved fragile. The ablation below \u2014 each component alone, the guard off, the ensemble itself, age-decayed odds added back \u2014 prints what each does to the only ground truth available, market caps that already exist.' }),
+      el('p', { class: 'sub', text: 'The size curve is a least-squares fit of market cap on TVL across the ' + f.n_fit + ' live-token protocols with a positive market cap; the slope below 1 is sublinear. Every fit is recency-weighted \u2014 a listing\u2019s weight is 0.5^(listing age / 540 days), age measured to the newest listing in the training set \u2014 because the TVL-to-cap relationship drifts. Each category shifts the line by its weighted median residual, shrunk toward zero, as a fixed offset. One fit supplies every component: A uses the line and peer adjustment alone; B multiplies that base by the first model\u2019s hand-set factors; C adds the fitted coefficients (c = ' + f.growth_coef + ', d = ' + f.maturity_coef + '), held inside [-0.6, 0.6] by the fit itself, so a small fold cannot turn a term into a lever. The board\u2019s number is the stacked weighted mean of the active components, each carrying the plain launch odds as the factor 0.6 + 0.8 x odds; the weights were not set by hand \u2014 cross-validation inside the training data alone chose ' + f.stack_label + ' from a grid of ten, and no held-out split had a say. The age curve below decays the printed odds only.' }),
+      el('p', { class: 'sub', text: 'Launch odds are one record printed two ways. The plain share of protocols at or above the $50M floor in the same category that already trade (global ' + fmtOdds(f.global_odds) + '), shrunk toward the global share, is the odds inside the value. The printed odds then decay with age: a survival curve fitted on all ' + f.age_curve.population + ' dated protocols reads the share still pre-token at each age; the oldest put the never-launch floor at ' + Math.round(f.age_curve.s_inf * 100) + '%, and what remains of its launch window at its age, relative to the pre-token average, is its age factor: x' + young.factor.toFixed(2) + ' at ' + fmtAge(young.age) + ', x' + old.factor.toFixed(2) + ' at ' + fmtAge(old.age) + '. The longer a protocol has sat pre-token, the less of its window is left. That decayed figure ranks the farms; it never adjusts the value. An unknown age takes the pre-token median of ' + f.median_pre_age + ' days.' }),
+      el('p', { class: 'sub', text: 'This model descends from six predecessors. The sixth averaged the three proven forms in log space under one guard: where a category has no live-token protocol in the fit set, the fitted component abstains, exactly where it once proved fragile. It won the six-version tournament outright, but its equal average diluted shrinkage when a fit was carried forward in time: walk-forward stayed the family\u2019s weakness. radar-fit-7 keeps the ensemble and the guard and changes what that weakness pointed at: every fit is recency-weighted, so recent listings speak louder everywhere in the fit; and the equal average becomes a stacked one, its weights earned inside the training data alone. The ablation below \u2014 each component alone, each new term removed, the guard off, the ensemble itself, age-decayed odds added back \u2014 prints what each does to the only ground truth available.' }),
       el('h3', { text: 'Validation, computed at build time on protocols the fit had not seen' }),
-      el('p', { class: 'sub', text: 'Each scheme scores the board\u2019s exact printed number (the implied value) for a live-token protocol treated as if it were pre-token, against its real market cap. Every fit inside a split sees only that split\u2019s training protocols.' }),
+      el('p', { class: 'sub', text: 'Each scheme scores the board\u2019s exact printed number for a live-token protocol treated as if it were pre-token, against its real market cap. Every fit inside a split sees only that split\u2019s training protocols.' }),
       el('div', { class: 'table-wrap' }, el('table', null,
         el('tbody', null,
           el('tr', null, el('td', { text: '5-fold cross-validation, median error' }), el('td', { class: 'num', text: cvx + 'x (median |log10 error| ' + v.cv.median_abs_log10 + ')' })),
@@ -391,14 +395,14 @@
           el('tr', null, el('td', { text: 'Value range: the 80% band from cross-validated residuals' }), el('td', { class: 'num', text: 'x/' + bandx + ' typical, and it held ' + Math.round(v.range.coverage * 100) + '% of held-out market caps' }))
         )
       )),
-      el('h3', { text: 'Ablation: each component alone, the guard off, the ensemble itself, same folds' }),
+      el('h3', { text: 'Ablation: each component alone, each new term removed, the guard off, the ensemble itself, same folds' }),
       el('div', { class: 'table-wrap' }, el('table', null,
         el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Term' }), el('th', { scope: 'col', text: 'Median error of the variant' }), el('th', { scope: 'col', text: 'Verdict' }))),
         el('tbody', null, ablRows)
       )),
-      el('p', { class: 'sub', text: 'Read the ablation honestly: it tests every variant as a predictor of market caps that already exist, the only ground truth the snapshot holds. Each component is scored alone, the guard is switched off, and the one dropped variant (age-decayed odds) is added back; every error is printed next to the shipped ensemble\u2019s ' + cvx + 'x. Nothing is hidden either way: a variant that beats the ensemble says so in its verdict, and the printed odds still rank the farms.' }),
+      el('p', { class: 'sub', text: 'Read the ablation honestly: it tests every variant as a predictor of market caps that already exist, the only ground truth the snapshot holds. Each component is scored alone, the recency weighting and the stacking are removed in turn, the guard is switched off, and the one dropped variant (age-decayed odds) is added back; every error is printed next to the shipped ensemble\u2019s ' + cvx + 'x. A variant that beats the ensemble says so in its verdict.' }),
       el('h3', { text: 'Farm economics' }),
-      el('p', { class: 'sub', text: 'Each plan\u2019s cost is its gas alone (the position capital stays in the position), and its hours are the steps\u2019 own times over the hold. The $/hour figure is a stated scenario, not a forecast: if a launch values the protocol at its value at launch and pays 5% of that to early users, split evenly over 10,000 qualifying wallets, the expected value is the printed launch odds times that share, divided by the plan\u2019s hours. It is where the age-decayed odds meet the value at launch. Most launches pay nothing like it; many pay nothing at all.' }),
+      el('p', { class: 'sub', text: 'Each plan\u2019s cost is its gas alone (the capital stays in the position); its hours are the steps\u2019 own times over the hold. The $/hour figure is a stated scenario, not a forecast: if a launch values the protocol at its value at launch and pays 5% of that to early users, split over 10,000 qualifying wallets, the expected value is the printed launch odds times that share, divided by the plan\u2019s hours. Most launches pay nothing like it; many pay nothing at all.' }),
       el('p', { class: 'sub', text: 'Read the validation honestly: the fitted model beats a flat multiple, but market caps vary widely around TVL, so an implied value is an order-of-magnitude estimate with the range printed beside it, not a price.' })
     );
   }
@@ -440,12 +444,12 @@
         el('div', null, el('span', { text: 'Component A: the fitted core (active)' }), el('b', { class: 'num', text: fmtUsd(row.comp_a_usd) })),
         el('div', null, el('span', { text: 'Component B: hand-set shrinkage (active)' }), el('b', { class: 'num', text: fmtUsd(row.comp_b_usd) })),
         el('div', null, el('span', { text: row.comp_c_active ? 'Component C: fitted terms (active)' : 'Component C: fitted terms (abstains: no live-token peers in this category)' }), el('b', { class: 'num', text: fmtUsd(row.comp_c_usd) })),
-        el('div', null, el('span', { text: 'Value at launch (geometric mean of the active components, before the odds factor)' }), el('b', { class: 'num', text: fmtUsd(row.conditional_value_usd) })),
+        el('div', null, el('span', { text: 'Value at launch (stacked weighted mean of the active components, before the odds factor)' }), el('b', { class: 'num', text: fmtUsd(row.conditional_value_usd) })),
         el('div', null, el('span', { text: 'Peer launch odds factor (0.6 + 0.8 x ' + fmtOdds(row.odds_base) + ', inside every component)' }), el('b', { class: 'num', text: 'x' + recomputed.oddsMult.toFixed(2) })),
         el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) })),
         el('div', null, el('span', { text: 'Value range (80% band)' }), el('b', { class: 'num', text: fmtUsd(row.value_low_usd) + ' to ' + fmtUsd(row.value_high_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': a guarded ensemble. All three components share one fitted line and the category\u2019s peer adjustment; A is that core alone, B adds the first model\u2019s hand-set growth and maturity multipliers (on ' + fmtPct(row.change_7d) + ' seven-day growth, at ' + fmtAge(row.age_days) + '), and C adds the fitted growth and age coefficients (c = ' + DATA.fit.growth_coef + ', d = ' + DATA.fit.maturity_coef + ', each held inside [-0.6, 0.6]). ' + (row.comp_c_active ? 'This category has live-token peers in the fit, so all three components vote.' : 'This category has no live-token protocol in the fit set, so the guard switches C off: the fitted terms abstain where there is no in-category evidence.') + ' The age curve does not adjust the value further. The page recomputes this row as ' + fmtUsd(recomputed.implied) + (agrees ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': a guarded, stacked ensemble on one recency-weighted fit. All three components share one fitted line and peer adjustment; A is that core alone, B adds the first model\u2019s hand-set growth and maturity multipliers (on ' + fmtPct(row.change_7d) + ' seven-day growth, at ' + fmtAge(row.age_days) + '), and C adds the fitted coefficients (c = ' + DATA.fit.growth_coef + ', d = ' + DATA.fit.maturity_coef + ', held inside [-0.6, 0.6]). Weights: ' + DATA.fit.stack_label + ' (A ' + DATA.fit.stack_weights.a + ', B ' + DATA.fit.stack_weights.b + ', C ' + DATA.fit.stack_weights.c + '), chosen by cross-validation inside the training data alone. ' + (row.comp_c_active ? 'This category has live-token peers in the fit, so all three components vote.' : 'This category has no live-token protocol in the fit set, so the guard switches C off where there is no in-category evidence.') + ' The page recomputes this row as ' + fmtUsd(recomputed.implied) + (agrees ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' An estimate, not a price.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Launch odds \u2014 the plain share is in the value, the age decay is not' }),
@@ -454,7 +458,7 @@
         el('div', null, el('span', { text: 'Odds age factor (' + fmtAge(row.age_days) + ' pre-token)' }), el('b', { class: 'num', text: 'x' + row.odds_age_factor.toFixed(2) })),
         el('div', { class: 'total' }, el('span', { text: 'Launch odds (printed, age-decayed)' }), el('b', { class: 'num odds', text: fmtOdds(row.token_odds) }))
       ),
-      el('p', { class: 'sub', text: 'Two prints of one record. The plain peer share is already inside the implied value above, as the factor 0.6 + 0.8 x that share. The age factor then decays it into the figure printed here: context for how much of the launch window is left, and the weight in the farm scenario below. It does not adjust the value any further.' })
+      el('p', { class: 'sub', text: 'Two prints of one record. The plain peer share is already inside the implied value above, as the factor 0.6 + 0.8 x that share. The age factor then decays it into the figure printed here: context for the launch window left, and the weight in the farm scenario below. It never adjusts the value.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Verdict' }),
@@ -462,7 +466,7 @@
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
-      el('p', { class: 'sub', text: 'Plan economics: about ' + fmtCost(row.farm_cost_usd) + ' of gas over ' + row.farm_hours.toFixed(1) + ' hours of effort. Scenario expected value ' + fmtUsd(row.farm_expected_usd) + ' (' + fmtPerHour(row.farm_value_per_hour_usd) + ') if a launch pays early users 5% of the value at launch, split over 10,000 wallets and weighted by the launch odds: an estimate under that stated scenario, not a promise.' }),
+      el('p', { class: 'sub', text: 'Plan economics: about ' + fmtCost(row.farm_cost_usd) + ' of gas over ' + row.farm_hours.toFixed(1) + ' hours of effort. Scenario expected value ' + fmtUsd(row.farm_expected_usd) + ' (' + fmtPerHour(row.farm_value_per_hour_usd) + ') if a launch pays early users 5% of the value at launch, split over 10,000 wallets, weighted by the launch odds: an estimate under that scenario, not a promise.' }),
       el('ol', { class: 'steps' }, steps.map(function (s) {
         var at = s.indexOf(' Cost: ');
         var action = at >= 0 ? s.slice(0, at) : s;
@@ -488,8 +492,8 @@
 
   function footer() {
     return el('footer', { class: 'foot' },
-      el('p', { text: 'Snapshot: ' + DATA.source + '. "No token" means the record carries no token: a protocol on the board may still have a token its DefiLlama record does not carry. Implied values are the entry\u2019s own model, never a price, and never a prediction of whether or when a token is issued.' }),
-      el('p', { text: 'Model ' + DATA.model_version + ': the implied value is the geometric mean of three components on one fit (log10(mcap) = ' + DATA.fit.intercept + ' + ' + DATA.fit.slope + ' log10(tvl) + peer adjustment + ' + DATA.fit.growth_coef + ' x growth + ' + DATA.fit.maturity_coef + ' x maturity): the core, the core with hand-set shrinkage, and the fitted terms, which abstain where their category has no live-token peers; every component carries 0.6 + 0.8 x the category\u2019s plain launch odds; the age-decayed odds are printed separately and never adjust the value further; fitted on ' + DATA.fit.n_fit + ' live-token protocols; 5-fold cross-validated median error ' + Math.pow(10, DATA.validation.cv.median_abs_log10).toFixed(1) + 'x on the printed number.' })
+      el('p', { text: 'Snapshot: ' + DATA.source + '. "No token" means the record carries no token: a protocol on the board may still have a token its DefiLlama record does not carry. Implied values are the entry\u2019s own model, never a price, and never a prediction of whether a token is issued.' }),
+      el('p', { text: 'Model ' + DATA.model_version + ': the implied value is the stacked weighted mean of three components on one recency-weighted fit: the core, the core with hand-set shrinkage, and the fitted terms, which abstain where their category has no live-token peers; weights (' + DATA.fit.stack_label + ') chosen by cross-validation inside the training data alone; every component carries 0.6 + 0.8 x the category\u2019s plain launch odds; the age-decayed odds are printed separately and never adjust the value; fitted on ' + DATA.fit.n_fit + ' live-token protocols; 5-fold cross-validated median error ' + Math.pow(10, DATA.validation.cv.median_abs_log10).toFixed(1) + 'x on the printed number.' })
     );
   }
 
