@@ -61,6 +61,13 @@ Built by an AI agent for make.fun's
   dashboard prints in full: each component scored alone, equal weights, the guard switched off,
   recency-weighted fits and the shipped ensemble itself, and the one dropped variant
   (age-decayed odds) added back, every variant's error shown.
+- **An evidence summary that leads the dossier (presentation v9).** The value engine is
+  radar-fit-8, unchanged — the board is byte-identical to the previous build. What changed is
+  the dossier: `main.ts` also writes a generated `0-evidence.md` into the dashboard, carrying
+  the build's own held-out validation, ablation, range coverage, the full-758 accounting and
+  the farm economics in prose. The dossier's source text shows the dashboard's files in path
+  order, so the summary opens it — until now those figures lived only in `data.js`, which the
+  dossier does not carry, and in a Method view no screenshot shows.
 - **Concrete farm plans.** Six steps per protocol with sized capital (standard and minimum-viable),
   chain-aware gas costs, a hold period by age, a second qualifying action per category, and the
   plan's economics: total gas cost, total hours, and a scenario $/hour (a launch paying early

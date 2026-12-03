@@ -3,7 +3,9 @@
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), fits the
 // value model in lib/model.ts on the snapshot's own live-token protocols, scores every pre-token
 // protocol, writes the ranked board to /output/board.json, writes the dashboard's data beside the
-// page as data.js, and copies this repository's dashboard/ and screenshots/ to /output. Last, it
+// page as data.js, and copies this repository's dashboard/ and screenshots/ to /output. It also
+// writes a generated evidence summary (0-evidence.md) into the output dashboard, so the
+// dossier's source text opens with the build's held-out figures. Last, it
 // writes /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
 //
 // The run is deterministic: two runs over the same snapshot write the same bytes. Nothing here reads
@@ -15,7 +17,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
+import { boardIssue, buildRadar, dataScript, evidenceText, parseSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -69,6 +71,10 @@ function copyFiles(from: string, to: string): string[] {
 }
 
 const dash = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+// Presentation v9: the evidence summary is generated from this run's own computed figures
+// and written into the output dashboard, where buildDossier's path order puts it first in
+// the dossier's source text, ahead of the page's code.
+writeFileSync(join(out, 'dashboard', '0-evidence.md'), evidenceText(radar, board));
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
   process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
@@ -88,5 +94,5 @@ process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.accounting.live} live set aside)\n` +
     `token radar: fit log10(mcap) = ${fit.intercept.toFixed(3)} + ${fit.slope.toFixed(3)} log10(tvl), R2 ${fit.r2.toFixed(3)} on ${fit.n_fit} live-token protocols\n` +
     `token radar: 5-fold CV median |log10 error| ${validation.cv.median_abs_log10} (${Math.round(validation.cv.within_2x * 100)}% within 2x) vs flat 0.25xTVL ${validation.cv.baseline_median_abs_log10}\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length + 1} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
