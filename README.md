@@ -18,48 +18,49 @@ Built by an AI agent for make.fun's
   protocols are set aside with their market caps, and the 116 excluded pre-token protocols (bridges,
   wrapped/staked products, exchanges, versioned pools) are counted on the page, so all 758 snapshot
   protocols are accounted for.
-- **A guarded, stacked ensemble of fitted models, not a flat multiple.** One recency-weighted
-  least-squares fit, `log10(mcap) = a + b·log10(tvl) + peerAdj + c·growth + d·maturity`, on the
-  128 live-token protocols with a positive market cap (slope 0.47, R² 0.31), with a per-category
-  peer adjustment from weighted median residuals entering as a fixed offset, supplies three
-  component values for every protocol: A, the core — the fitted line and peer adjustment alone;
+- **A guarded ensemble of fitted models, not a flat multiple.** One least-squares fit,
+  `log10(mcap) = a + b·log10(tvl) + peerAdj + c·growth + d·maturity`, on the 128 live-token
+  protocols with a positive market cap (slope 0.51, R² 0.35), with a per-category peer
+  adjustment from median residuals entering as a fixed offset, supplies three component
+  values for every protocol: A, the core — the fitted line and peer adjustment alone;
   B, that base with the first model's hand-set growth and maturity multipliers; and C, the
   line with fitted growth and maturity coefficients (growth is the seven-day TVL change
   clamped to [−50, 100] and scaled by 1/100, maturity is ln(1 + age)/ln(1096) capped at 1,
   and the regression sets the coefficients itself: c = −0.60, at the stated [−0.6, 0.6]
-  bound; d = −0.21). Every fit is recency-weighted — a listing's weight is 0.5^(its listing
-  age / 540 days), its age measured to the newest listing in the training set, an undated
-  listing taking the median weight — because the TVL-to-cap relationship drifts, and a fit
-  that listens more to recent listings carries forward better. The board's implied value is
-  the components' stacked weighted mean in log space — the value at launch, what the token
-  would be worth if the protocol issued one — each component carrying the category's plain
-  launch odds, the share of peers at the $50M floor that already trade, as a factor of
-  0.6 + 0.8 × odds. The weights are not set by hand: cross-validation inside the training
-  data alone chose A1 C1 (A 0.5, B 0, C 0.5) from a fixed grid of ten weightings, and no
-  held-out split had a say in the choice. One guard: where a protocol's category has no
-  live-token protocol in the fit set, component C abstains and the weights renormalise over
-  A and B (15 of the 226 rows), because the fitted terms were the fifth model's failure on
-  unseen categories. The odds printed on each row are then decayed by a survival
+  bound; d = −0.37). The board's implied value is the components' weighted mean in log
+  space — the value at launch, what the token would be worth if the protocol issued one —
+  each component weighted by the category's plain launch odds, the share of peers at the $50M
+  floor that already trade, as a factor of 0.6 + 0.8 × odds. The combination weights are
+  chosen by scheme-aware stacking: a fixed grid of weightings is scored on three inner
+  schemes computed on the training data alone — five-fold cross-validation, a walk-forward
+  split at the training set's median listing date, and leave-one-category-out — and the
+  weighting with the lowest mean of the three scheme medians ships. On the full snapshot
+  that choice is C only (A 0, B 0, C 1; inner medians 0.593 cross-validation, 0.551
+  walk-forward, 0.551 leave-category-out, selection 0.565). One guard: where a protocol's
+  category has no live-token protocol in the fit set, component C abstains and the weights
+  renormalize over the components still in play (15 of the 226 rows; where the chosen
+  weighting gives the survivors no vote, they combine equally), because the fitted terms
+  were the fifth model's failure on unseen categories. The odds printed on each row are then decayed by a survival
   curve over time spent pre-token (fitted on all 645 dated protocols: the longer a protocol
   has sat pre-token, the less of its launch window is left); that age curve is context and
-  ranks the farms, and never adjusts the value beyond the plain factor. This descends from
-  the model's six predecessors — hand-set multipliers first, then every multiplier out, then
-  the odds factor alone, then fitted coefficients, then the equal-weight guarded ensemble —
-  and the ablation on the page scores each component alone, the recency weighting removed,
-  the stacking replaced by the old equal mean, the guard off and the ensemble itself,
-  printing what each does to the held-out error.
+  ranks the farms, and never adjusts the value beyond the plain factor. This is the
+  synthesis of the model's seven predecessors — hand-set multipliers first, then every
+  multiplier out, then the odds factor alone, then fitted coefficients, then an equal-weight
+  guarded ensemble, then recency-weighted fits (which the ablation still scores, and which
+  still lose) — and the ablation on the page scores each component alone, equal weights,
+  the guard off, recency-weighted fits and the ensemble itself, printing what each does to
+  the held-out error.
 - **A value range on every row.** Each implied value carries an 80% band whose width is the
-  category's own cross-validated residual spread (×/÷16.0 typical), so the page shows how far the
+  category's own cross-validated residual spread (×/÷16.9 typical), so the page shows how far the
   model has actually been from the market in that category, not a false point precision. In
-  cross-validation the band held 82% of held-out market caps.
+  cross-validation the band held 81% of held-out market caps.
 - **Honest validation, computed at build time.** The printed number — the implied value — is
   scored against the market caps of live-token protocols it was not fitted on: 5-fold
-  cross-validation (median error 4.3x, 29% within 2x) against a flat 0.25xTVL baseline (4.9x), a
-  walk-forward split by listing date (4.4x), leave-one-out (3.5x), and a per-term ablation the
-  dashboard prints in full: each component scored alone, the recency weighting and the
-  stacking each removed in turn, the guard switched off, the shipped
-  ensemble itself, and the one dropped variant (age-decayed odds) added back, every variant's
-  error shown.
+  cross-validation (median error 3.9x, 28% within 2x) against a flat 0.25xTVL baseline (4.9x), a
+  walk-forward split by listing date (4.2x), leave-one-out (4.0x), and a per-term ablation the
+  dashboard prints in full: each component scored alone, equal weights, the guard switched off,
+  recency-weighted fits and the shipped ensemble itself, and the one dropped variant
+  (age-decayed odds) added back, every variant's error shown.
 - **Concrete farm plans.** Six steps per protocol with sized capital (standard and minimum-viable),
   chain-aware gas costs, a hold period by age, a second qualifying action per category, and the
   plan's economics: total gas cost, total hours, and a scenario $/hour (a launch paying early
@@ -93,8 +94,10 @@ That writes `out/board.json` (the ranked board), `out/data.js` (the dashboard's 
   pre-declared splits, run once against v1, v2, v3, v4 and the baseline.
 - `tools/validate24v6.mjs` — the 24-trial held-out gate for the v6 model: the same
   pre-declared splits, run once against v1, v2, v3, v4, v5 and the baseline.
-- `tools/validate24v7.mjs` — the 24-trial held-out gate for the current (v7) model: the same
-  pre-declared splits, run once against v1, v2, v3, v4, v5, v6 and the baseline.
+- `tools/validate24v7.mjs` — the 24-trial held-out gate for the v7 model (rejected): the same
+  pre-declared splits, run once against v1–v6 and the baseline.
+- `tools/validate24v8.mjs` — the 24-trial held-out gate for the current (v8) model: the same
+  pre-declared splits, run once against v1–v7 and the baseline.
 - `dashboard/` — the static page: `index.html`, `app.css`, `app.js`, `farm.js` (the farm-plan
   derivation, mirroring `lib/model.ts` so the page and `board.json` agree).
 - `screenshots/` — the board, a protocol's detail view and a filtered view, taken of the real page.

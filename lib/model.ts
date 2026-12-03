@@ -7,23 +7,13 @@
 //
 // Implied value is fitted from the snapshot's own figures only. No protocol name is special-cased.
 //
-//   fit      one weighted least-squares fit over the live-token protocols that carry a
-//            positive market cap (n = 128 here: 272 record no market cap, 15 record zero,
-//            one records -1): log10(mcap) = a + b * log10(tvl) + peerAdj + c * growth +
-//            d * maturity, the peer adjustment entering as an offset (below) and a, b, c
-//            and d fitted together. Every fit is recency-weighted: a protocol's weight is
-//            0.5^(its listing age / 540 days), its listing age measured from its own
-//            listing date to the newest listing date in the training set, and a protocol
-//            with no listing date takes the training set's median weight. The market's
-//            TVL-to-cap relationship drifts, so a fit that listens more to recent
-//            listings carries forward better; the weighting is the walk-forward lesson
-//            of the earlier versions, applied at the fit level instead of as another
-//            multiplier. The same weights run through the plain line the peer residuals
-//            are read from (each category's adjustment is the weighted median of its
-//            residuals) and through the bounded fit of c and d. growth is the seven-day
-//            TVL change, clamped to [-50, 100] and scaled by 1/100; maturity is age on a
-//            log scale, ln(1 + age_days) / ln(1096), capped at 1, with an unknown age
-//            taking the fit set's median age. b < 1 is the sublinear size curve:
+//   fit      one least-squares fit over the live-token protocols that carry a positive market
+//            cap (n = 128 here: 272 record no market cap, 15 record zero, one records -1):
+//            log10(mcap) = a + b * log10(tvl) + peerAdj + c * growth + d * maturity, the peer
+//            adjustment entering as an offset (below) and a, b, c and d fitted together.
+//            growth is the seven-day TVL change, clamped to [-50, 100] and scaled by 1/100;
+//            maturity is age on a log scale, ln(1 + age_days) / ln(1096), capped at 1, with an
+//            unknown age taking the fit set's median age. b < 1 is the sublinear size curve:
 //            a protocol ten times larger is worth less than ten times as much. c and d are
 //            held inside [-0.6, 0.6] by the fit itself (a coefficient a fit would push past
 //            the bound is fixed at the bound and the rest refitted): a stated guard, so a
@@ -31,8 +21,9 @@
 //   peers    each category's median residual from the plain log-log line, shrunk toward 0 by
 //            its sample size, clamped to +/-0.5 in log10: the category's peer multiple, in
 //            log form. It enters the regression as a fixed offset, exactly as fitted before.
-//   implied  a guarded, stacked ensemble of three components, combined in log space as a
-//            weighted mean, each component weighted by the category's plain launch odds
+//   implied  a guarded ensemble of three components, combined in log space as a weighted
+//            mean whose weights are chosen by three-scheme stacking (below), each component
+//            weighted by the category's plain launch odds
 //            (0.6 + 0.8 * odds) and built on the same fitted line and peer adjustment:
 //              A  the radar-fit-4 core: 10^(a + b*log10(tvl) + peerAdj);
 //              B  radar-fit-1's shrinkage on that base: the growth multiplier
@@ -40,18 +31,12 @@
 //                 (0.70 + 0.30 * maturity) radar-fit-1 shipped, with its fixed shapes;
 //              C  radar-fit-5's fitted terms: 10^(a + b*log10(tvl) + peerAdj + c*growth +
 //                 d*maturity).
-//            The weights are stacked, not set by hand: they are chosen from a fixed grid
-//            (each component alone, the three equal pairs, the equal triple, and the
-//            three 2-1-1 splits) by five-fold cross-validation run inside the training
-//            set alone — every inner fold's fit and every inner score sees only training
-//            protocols, so no held-out split anywhere has a say in the choice. The
-//            guard: where a protocol's category has no live-token protocol in the fit
-//            set, component C abstains and the weights renormalise over A and B (if the
-//            chosen weights give the active components nothing between them, they share
-//            equally). radar-fit-5's fitted terms were its failure on categories the fit
-//            had never seen, so where there is no in-category evidence, they do not
-//            vote. The conditional value printed beside the implied figure is the same
-//            weighted mean before the odds factor. No age decay is multiplied in.
+//            The guard: where a protocol's category has no live-token protocol in the fit
+//            set, component C abstains and the weights renormalize over A and B alone. radar-fit-5's
+//            fitted terms were its failure on categories the fit had never seen, so where
+//            there is no in-category evidence, they do not vote. The conditional value
+//            printed beside the implied figure is the same weighted mean before the odds
+//            factor. No age decay is multiplied in.
 //   odds     the share of protocols at or above the floor in the same category that already trade,
 //            shrunk toward the global share: how often the peers launched. That plain share is
 //            the odds that enter the value, through the factor above. The odds printed on a row
@@ -76,22 +61,24 @@
 // regression itself, so each training fold learned how much shrinkage its own era supported
 // instead of inheriting constants set by hand — and it posted the best cross-validation of
 // the five, but its fitted terms extrapolated worst of all to categories the fit had never
-// seen, and it never reproduced radar-fit-1's walk-forward edge. radar-fit-6 stopped choosing
-// between the three proven forms: it averaged them in log space — radar-fit-4's core,
-// radar-fit-1's shrinkage and radar-fit-5's fitted terms — and guarded the average by
-// switching the fitted component off exactly where radar-fit-5 proved fragile; it won the
-// six-version head-to-head tournament outright, but its equal average still carried its
-// parents' walk-forward weakness, because averaging an unshrunk core into a fit dilutes
-// shrinkage exactly when the fit is carried forward in time. radar-fit-7 attacks that at
-// the fit level and at the combination level: every fit is recency-weighted, so recent
-// listings speak louder in the line, the peer adjustments and the fitted coefficients
-// alike; and the equal average becomes a stacked one, its weights chosen by
-// cross-validation inside the training data alone, so the combination each era ships is
-// the one its own training record supports. The ablation below scores each component
-// alone, the recency weighting removed, the stacking replaced by the old equal mean, the
-// ensemble with the guard off, the guarded ensemble as shipped, and the ensemble with
-// age-decayed odds added back, and prints what each does to the held-out error. The growth
-// and age figures still show on every row.
+// seen, and it never reproduced radar-fit-1's walk-forward edge. radar-fit-6 stops choosing
+// between the three proven forms: it averages them in log space — radar-fit-4's core,
+// radar-fit-1's shrinkage and radar-fit-5's fitted terms — and guards the average by
+// switching the fitted component off exactly where radar-fit-5 proved fragile. radar-fit-7
+// weighted every fit toward recent listings and chose the combination weights by
+// random-fold cross-validation inside the training set alone: the recency weighting cost
+// the ensemble its leave-category-out strength, the cross-validation-only choice dropped
+// the shrinkage component entirely, and the version finished sixth of seven in its
+// tournament, so both ideas are dropped here. radar-fit-8 keeps radar-fit-6's engine
+// exactly and changes only how the combination weights are chosen: scheme-aware stacking
+// scores a fixed grid of weightings on three inner schemes computed on the training set
+// alone — five-fold cross-validation, a walk-forward split at the training set's median
+// listing date, and leave-one-category-out — and ships the weighting with the lowest mean
+// of the three scheme medians, so the walk-forward scheme has a vote and the shrinkage
+// component cannot be dropped on cross-validation's say-so alone. The ablation
+// below scores each component alone, the ensemble with the guard off, the guarded ensemble
+// as shipped, and the ensemble with age-decayed odds added back, and prints what each does
+// to the held-out error. The growth and age figures still show on every row.
 //   range    every row also carries a value range: the implied value widened by a per-category
 //            band whose half-width is the 80th percentile of that category's cross-validated
 //            residuals (shrunk toward the global band), so a row's range is as honest as the
@@ -103,8 +90,7 @@
 // strictest test of the printed figure. Four schemes: five-fold cross-validation (folds by a
 // hash of the slug, so they are deterministic), a walk-forward split by listing date,
 // leave-one-out over every fitted protocol, and a per-term ablation under the same folds (each
-// component scored alone, the recency weighting removed, the stacking replaced by equal
-// weights, the guard switched off, the shipped ensemble itself, and
+// component scored alone, the guard switched off, the shipped ensemble itself, and
 // age-decayed odds added back, every variant's error
 // printed). Every fit inside a validation fold sees only that fold's training protocols. The
 // flat 0.25xTVL rule is scored on the same folds as the baseline.
@@ -165,10 +151,12 @@ export interface FitParams {
   global_odds: number;
   age_curve: AgeCurve;
   median_pre_age: number;
-  /** The stacked ensemble weights over components A, B and C, chosen inside the training set. */
-  stack_weights: { a: number; b: number; c: number };
-  /** The grid point the stacking chose, named for the dashboard (e.g. 'A1 B2 C2'). */
-  stack_label: string;
+  /** The ensemble's combination weights, chosen by three-scheme stacking on the fit set. */
+  weights: { a: number; b: number; c: number };
+  /** The chosen grid point's name, as the dashboard prints it. */
+  weights_label: string;
+  /** The chosen weighting's three inner scheme medians and their mean (the selection score). */
+  stack: { cv: number; walk_forward: number; leave_category_out: number; selection: number };
 }
 
 /** One validation run: how the fitted model predicted market caps it had not seen. */
@@ -202,13 +190,10 @@ export interface Validation {
 
 /**
  * Switches that vary the model for the ablation. The shipped model runs with every switch at
- * its default: all three components in, the guard on, recency weighting on, the stacked
- * weights in, the plain launch-odds factor in every
+ * its default: all three components in, the guard on, the plain launch-odds factor in every
  * component, and the odds factor free of age decay. comp_a:false, comp_b:false and
- * comp_c:false drop a component (dropping two scores the third alone, with equal weights
- * over whichever components a switch leaves in); guard:false runs the
- * ensemble unguarded; recency:false fits every fit unweighted; stacking:false replaces the
- * stacked weights with the old equal mean; odds:false removes the odds factor; odds_age_decay:true swaps the
+ * comp_c:false drop a component (dropping two scores the third alone); guard:false runs the
+ * ensemble unguarded; odds:false removes the odds factor; odds_age_decay:true swaps the
  * plain odds in the factor for the age-decayed odds, the one dropped variant the ablation
  * still adds back.
  */
@@ -217,14 +202,14 @@ export interface TermFlags {
   comp_b?: boolean;
   comp_c?: boolean;
   guard?: boolean;
-  recency?: boolean;
-  stacking?: boolean;
   odds?: boolean;
   odds_age_decay?: boolean;
+  /** Combine the active components with equal weights (radar-fit-6's combination). */
+  equal_weights?: boolean;
 }
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-fit-7';
+export const MODEL_VERSION = 'radar-fit-8';
 
 /** The flat rule the validation compares against: the starter's 0.25xTVL. */
 const BASELINE_MULTIPLE = 0.25;
@@ -236,8 +221,6 @@ const ODDS_SHRINK = 8;
 const PEER_CLAMP = 0.5;
 /** The fitted growth/maturity coefficients' clamp: a stated guard against small-fold noise. */
 const COEF_CLAMP = 0.6;
-/** The recency weighting's half-life, in days of listing age: a listing twice as old speaks half as loud. */
-const RECENCY_HALF_LIFE_DAYS = 540;
 /** Folds for cross-validation. */
 const FOLDS = 5;
 /** Age buckets (days) for the launch-odds survival curve. */
@@ -316,56 +299,60 @@ function fitSet(protocols: SnapshotProtocol[]): SnapshotProtocol[] {
   return protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
 }
 
-/**
- * The recency weight of each fit row: 0.5^(listing age / RECENCY_HALF_LIFE_DAYS), the listing
- * age measured from the protocol's own listing date to the newest listing date among the
- * rows. A protocol with no listing date takes the median of the dated rows' weights, so an
- * undated row is neither the loudest nor the quietest voice in the fit.
- */
-function listingWeights(rows: SnapshotProtocol[]): number[] {
-  const stamps = rows.map((p) => (p.listed_at === null ? null : Date.parse(`${p.listed_at}T00:00:00Z`)));
-  const dated = stamps.filter((s): s is number => s !== null && Number.isFinite(s));
-  const newest = dated.length === 0 ? 0 : Math.max(...dated);
-  const known = stamps.map((s) => (s === null || !Number.isFinite(s) ? null : Math.pow(0.5, Math.max(0, (newest - s) / DAY_MS) / RECENCY_HALF_LIFE_DAYS)));
-  const med = median(known.filter((w): w is number => w !== null)) ?? 1;
-  return known.map((w) => w ?? med);
-}
-
-/** The weighted median of paired values and weights: the value where the cumulative weight first reaches half the total. */
-function weightedMedian(values: number[], weights: number[]): number | null {
-  if (values.length === 0) return null;
-  const pairs = values.map((v, i) => ({ v, w: weights[i]! })).sort((a, b) => a.v - b.v);
-  const half = pairs.reduce((a, p) => a + p.w, 0) / 2;
-  let acc = 0;
-  for (const p of pairs) {
-    acc += p.w;
-    if (acc >= half) return p.v;
-  }
-  return pairs[pairs.length - 1]!.v;
-}
-
-/** Weighted least squares of log10(mcap) on log10(tvl), plus a weighted R-squared. */
-function logLogFit(rows: SnapshotProtocol[], weights: number[]): { intercept: number; slope: number; r2: number } {
+/** Least squares of log10(mcap) on log10(tvl), plus R-squared; row weights when given. */
+function logLogFit(rows: SnapshotProtocol[], weights?: number[]): { intercept: number; slope: number; r2: number } {
   const xs = rows.map((p) => Math.log10(p.tvl_usd));
   const ys = rows.map((p) => Math.log10(p.mcap_usd!));
   const n = rows.length;
-  const wSum = weights.reduce((a, b) => a + b, 0) || 1;
-  const mx = xs.reduce((a, x, i) => a + weights[i]! * x, 0) / wSum;
-  const my = ys.reduce((a, y, i) => a + weights[i]! * y, 0) / wSum;
+  const ws = weights ?? rows.map(() => 1);
+  const wSum = ws.reduce((a, b) => a + b, 0) || 1;
+  const mx = xs.reduce((a, x, i) => a + ws[i]! * x, 0) / wSum;
+  const my = ys.reduce((a, y, i) => a + ws[i]! * y, 0) / wSum;
   let sxx = 0;
   let sxy = 0;
   let syy = 0;
   for (let i = 0; i < n; i++) {
     const dx = xs[i]! - mx;
     const dy = ys[i]! - my;
-    sxx += weights[i]! * dx * dx;
-    sxy += weights[i]! * dx * dy;
-    syy += weights[i]! * dy * dy;
+    sxx += ws[i]! * dx * dx;
+    sxy += ws[i]! * dx * dy;
+    syy += ws[i]! * dy * dy;
   }
   const slope = sxx === 0 ? 0 : sxy / sxx;
   const intercept = my - slope * mx;
   const r2 = syy === 0 ? 0 : (sxy * sxy) / (sxx * syy);
   return { intercept, slope, r2 };
+}
+
+/** The weighted median of values: the first value, ascending, whose cumulative weight reaches half the total. */
+function weightedMedian(pairs: Array<{ v: number; w: number }>): number | null {
+  if (pairs.length === 0) return null;
+  const sorted = [...pairs].sort((a, b) => a.v - b.v);
+  const total = sorted.reduce((a, p) => a + p.w, 0);
+  let acc = 0;
+  for (const p of sorted) {
+    acc += p.w;
+    if (acc >= total / 2) return p.v;
+  }
+  return sorted[sorted.length - 1]!.v;
+}
+
+/**
+ * Recency weights for a fit set (the ablation's radar-fit-7 variant): a listing's weight
+ * halves every 540 days of distance from the newest listing in the set; an undated listing
+ * takes the set's median weight.
+ */
+function recencyWeights(rows: SnapshotProtocol[]): number[] {
+  const dated = rows.filter((p) => p.listed_at !== null).map((p) => p.listed_at!).sort();
+  const newest = dated.length === 0 ? null : dated[dated.length - 1]!;
+  const raw = rows.map((p) => {
+    if (newest === null || p.listed_at === null) return null;
+    const days = Math.max(0, (Date.parse(newest) - Date.parse(p.listed_at)) / DAY_MS);
+    return Math.pow(0.5, days / 540);
+  });
+  const known = raw.filter((w): w is number => w !== null);
+  const med = median(known) ?? 1;
+  return raw.map((w) => w ?? med);
 }
 
 /** The category key a protocol's peer figures are filed under. */
@@ -414,7 +401,7 @@ function solveLinear(matrix: number[][], rhs: number[]): number[] | null {
  * The growth and maturity coefficients are held inside +/-COEF_CLAMP by the bounded fit
  * described below. The R2 is the full prediction's, offset included.
  */
-function fitValueModel(rows: SnapshotProtocol[], asOf: string, recency: boolean): {
+function fitValueModel(rows: SnapshotProtocol[], asOf: string, recency = false): {
   intercept: number;
   slope: number;
   growth_coef: number;
@@ -427,15 +414,17 @@ function fitValueModel(rows: SnapshotProtocol[], asOf: string, recency: boolean)
   peer_multiple: Record<string, number>;
   peer_n: Record<string, number>;
 } {
-  const weights = recency ? listingWeights(rows) : rows.map(() => 1);
-  const { intercept: lineA, slope: lineB } = logLogFit(rows, weights);
+  const rowW = recency ? recencyWeights(rows) : null;
+  const { intercept: lineA, slope: lineB } = logLogFit(rows, rowW ?? undefined);
   const multiples = rows.map((p) => p.mcap_usd! / p.tvl_usd);
   const globalMed = median(multiples) ?? BASELINE_MULTIPLE;
-  const residuals: Record<string, Array<{ r: number; w: number }>> = {};
+  const residuals: Record<string, number[]> = {};
+  const residualW: Record<string, number[]> = {};
   const catMultiples: Record<string, number[]> = {};
   rows.forEach((p, i) => {
     const key = catKey(p);
-    (residuals[key] ??= []).push({ r: Math.log10(p.mcap_usd!) - (lineA + lineB * Math.log10(p.tvl_usd)), w: weights[i]! });
+    (residuals[key] ??= []).push(Math.log10(p.mcap_usd!) - (lineA + lineB * Math.log10(p.tvl_usd)));
+    (residualW[key] ??= []).push(rowW === null ? 1 : rowW[i]!);
     (catMultiples[key] ??= []).push(p.mcap_usd! / p.tvl_usd);
   });
   const peer_adj: Record<string, number> = {};
@@ -443,7 +432,7 @@ function fitValueModel(rows: SnapshotProtocol[], asOf: string, recency: boolean)
   const peer_n: Record<string, number> = {};
   for (const key of Object.keys(residuals).sort()) {
     const rs = residuals[key]!;
-    const med = weightedMedian(rs.map((e) => e.r), rs.map((e) => e.w)) ?? 0;
+    const med = (rowW === null ? median(rs) : weightedMedian(rs.map((v, i) => ({ v, w: residualW[key]![i]! })))) ?? 0;
     const shrunk = (rs.length * med) / (rs.length + PEER_SHRINK);
     peer_adj[key] = round4(Math.max(-PEER_CLAMP, Math.min(PEER_CLAMP, shrunk)));
     const cm = median(catMultiples[key]!) ?? globalMed;
@@ -463,7 +452,7 @@ function fitValueModel(rows: SnapshotProtocol[], asOf: string, recency: boolean)
     return {
       x: [1, Math.log10(p.tvl_usd), growthFeature(p.change_7d), maturityFeature(age, medianFitAge)],
       y: Math.log10(p.mcap_usd!) - (peer_adj[catKey(p)] ?? 0),
-      w: weights[i]!,
+      w: rowW === null ? 1 : rowW[i]!,
     };
   });
   const fitOls = (free: number[], fixedVal: Map<number, number>): number[] | null => {
@@ -505,15 +494,14 @@ function fitValueModel(rows: SnapshotProtocol[], asOf: string, recency: boolean)
   const [intercept, slope, growthCoef, maturityCoef] = coef as [number, number, number, number];
   let sse = 0;
   let sst = 0;
-  const wSum = weights.reduce((a, b) => a + b, 0) || 1;
-  const meanY = rows.reduce((a, p, i) => a + weights[i]! * Math.log10(p.mcap_usd!), 0) / wSum;
-  rows.forEach((p, i) => {
+  const meanY = rows.reduce((a, p) => a + Math.log10(p.mcap_usd!), 0) / Math.max(rows.length, 1);
+  for (const p of rows) {
     const age = ageDays(asOf, p.listed_at);
     const pred = intercept + slope * Math.log10(p.tvl_usd) + (peer_adj[catKey(p)] ?? 0) + growthCoef * growthFeature(p.change_7d) + maturityCoef * maturityFeature(age, medianFitAge);
     const y = Math.log10(p.mcap_usd!);
-    sse += weights[i]! * (y - pred) * (y - pred);
-    sst += weights[i]! * (y - meanY) * (y - meanY);
-  });
+    sse += (y - pred) * (y - pred);
+    sst += (y - meanY) * (y - meanY);
+  }
   const r2 = sst === 0 ? 0 : 1 - sse / sst;
   return {
     intercept,
@@ -623,103 +611,13 @@ export function ageFactorAt(curve: AgeCurve, age: number): number {
   return pts[pts.length - 1]!.factor;
 }
 
-/**
- * One protocol's three component values under a fit, in log10, before the odds factor: the
- * shared line and peer adjustment, with the three shrinkage treatments. Also whether the
- * protocol's category has live-token peers in the fit (the guard's evidence test).
- */
-function componentsOf(p: SnapshotProtocol, snapshot: Snapshot, fit: FitParams): { logA: number; logB: number; logC: number; oddsBase: number; cSeen: boolean } {
-  const age = ageDays(snapshot.as_of, p.listed_at);
-  const key = catKey(p);
-  const peerAdj = fit.peer_adj[key] ?? 0;
-  const tvl = Math.max(p.tvl_usd, 1);
-  const lineLog = fit.intercept + fit.slope * Math.log10(tvl) + peerAdj;
-  const growth = growthFeature(p.change_7d);
-  const maturity = maturityFeature(age, fit.median_fit_age);
-  return {
-    logA: lineLog,
-    logB: lineLog + Math.log10(1 + 0.25 * growth) + Math.log10(0.7 + 0.3 * maturity),
-    logC: lineLog + fit.growth_coef * growth + fit.maturity_coef * maturity,
-    oddsBase: fit.odds[key] ?? fit.global_odds,
-    cSeen: (fit.peer_n[key] ?? 0) > 0,
-  };
-}
+/** A fit without its combination weights: the value fit, odds, and the pre-token median age. */
+type CoreFit = Omit<FitParams, 'weights' | 'weights_label' | 'stack'>;
 
-/** Combine the component logs under weights, renormalised over the active components; if the
- * weights give the active components nothing between them, they share equally. */
-function combineLogs(logs: { a: number; b: number; c: number }, weights: { a: number; b: number; c: number }, active: { a: boolean; b: boolean; c: boolean }): number {
-  const keys = ['a', 'b', 'c'] as const;
-  let num = 0;
-  let den = 0;
-  for (const k of keys) {
-    if (!active[k]) continue;
-    num += weights[k] * logs[k];
-    den += weights[k];
-  }
-  if (den > 0) return num / den;
-  const act = keys.filter((k) => active[k]);
-  if (act.length === 0) return logs.a;
-  return act.reduce((s, k) => s + logs[k], 0) / act.length;
-}
-
-/** The stacking grid: the fixed candidate weightings the ensemble's weights are chosen from. */
-const STACK_GRID: Array<{ label: string; w: { a: number; b: number; c: number } }> = [
-  { label: 'A only', w: { a: 1, b: 0, c: 0 } },
-  { label: 'B only', w: { a: 0, b: 1, c: 0 } },
-  { label: 'C only', w: { a: 0, b: 0, c: 1 } },
-  { label: 'A1 B1', w: { a: 0.5, b: 0.5, c: 0 } },
-  { label: 'A1 C1', w: { a: 0.5, b: 0, c: 0.5 } },
-  { label: 'B1 C1', w: { a: 0, b: 0.5, c: 0.5 } },
-  { label: 'A1 B1 C1', w: { a: 1 / 3, b: 1 / 3, c: 1 / 3 } },
-  { label: 'A1 B2 C2', w: { a: 0.2, b: 0.4, c: 0.4 } },
-  { label: 'A2 B1 C1', w: { a: 0.5, b: 0.25, c: 0.25 } },
-  { label: 'A1 B1 C2', w: { a: 0.25, b: 0.25, c: 0.5 } },
-];
-
-/**
- * Choose the stacked weights by five-fold cross-validation inside this snapshot's fit set
- * alone: each inner fold's model is fitted on the other folds' protocols (and the rest of
- * the snapshot) and scores only its own held-out protocols, under every grid point, guard
- * applied. The grid point with the lowest pooled median |log10 error| wins; ties go to the
- * earliest grid point. Nothing outside the training set has a say.
- */
-function chooseStackWeights(snapshot: Snapshot, recency: boolean): { weights: { a: number; b: number; c: number }; label: string } {
-  const rows = fitSet(snapshot.protocols);
-  const errors: number[][] = STACK_GRID.map(() => []);
-  for (let fold = 0; fold < FOLDS; fold++) {
-    const test = rows.filter((p) => hash32(p.slug) % FOLDS === fold);
-    if (test.length === 0) continue;
-    const heldOut = new Set(test.map((p) => p.slug));
-    const train = snapshot.protocols.filter((p) => !heldOut.has(p.slug));
-    const innerFit = fitModelBase(subSnapshot(snapshot, train), recency);
-    for (const p of test) {
-      const comp = componentsOf(p, snapshot, innerFit);
-      const logOdds = Math.log10(0.6 + 0.8 * comp.oddsBase);
-      const actual = Math.log10(Math.max(p.mcap_usd!, 1));
-      STACK_GRID.forEach((g, gi) => {
-        const mean = combineLogs({ a: comp.logA, b: comp.logB, c: comp.logC }, g.w, { a: true, b: true, c: comp.cSeen });
-        errors[gi]!.push(Math.abs(mean + logOdds - actual));
-      });
-    }
-  }
-  let best = 0;
-  let bestMed = Number.POSITIVE_INFINITY;
-  STACK_GRID.forEach((g, gi) => {
-    const m = median(errors[gi]!) ?? Number.POSITIVE_INFINITY;
-    if (m < bestMed - 1e-12) {
-      bestMed = m;
-      best = gi;
-    }
-  });
-  const chosen = STACK_GRID[best]!;
-  return { weights: { ...chosen.w }, label: chosen.label };
-}
-
-/** Fit the model without the stacking choice: value fit, odds, age curve, equal weights. The
- * line's parameters are rounded to 4 decimals here, so the dashboard (which reads the rounded
- * values from data.js) recomputes exactly the implied values this model scores: the page and
- * board.json agree to the dollar. */
-function fitModelBase(snapshot: Snapshot, recency: boolean): FitParams {
+/** Fit the model's core on the snapshot. The line's parameters are rounded to 4 decimals here,
+ * so the dashboard (which reads the rounded values from data.js) recomputes exactly the implied
+ * values this model scores: the page and board.json agree to the dollar. */
+function fitModelCore(snapshot: Snapshot, recency = false): CoreFit {
   const value = fitValueModel(fitSet(snapshot.protocols), snapshot.as_of, recency);
   value.intercept = round4(value.intercept);
   value.slope = round4(value.slope);
@@ -732,23 +630,141 @@ function fitModelBase(snapshot: Snapshot, recency: boolean): FitParams {
     .map((p) => ageDays(snapshot.as_of, p.listed_at))
     .filter((a): a is number => a !== null);
   const medianPreAge = median(preAges) ?? 365;
-  return { ...value, ...odds, age_curve: ageCurve, median_pre_age: Math.round(medianPreAge), stack_weights: { a: 1 / 3, b: 1 / 3, c: 1 / 3 }, stack_label: 'A1 B1 C1' };
+  return { ...value, ...odds, age_curve: ageCurve, median_pre_age: Math.round(medianPreAge) };
 }
 
-/** Fit the whole model on the snapshot, with the ablation's fit-level switches honoured. */
-function fitModelWith(snapshot: Snapshot, opts: { recency: boolean; stacking: boolean }): FitParams {
-  const fit = fitModelBase(snapshot, opts.recency);
-  if (opts.stacking) {
-    const chosen = chooseStackWeights(snapshot, opts.recency);
-    fit.stack_weights = chosen.weights;
-    fit.stack_label = chosen.label;
+/** One protocol's three component logs under a core fit, the odds factor's log, and the guard state. */
+interface PartRow {
+  actual: number;
+  logA: number;
+  logB: number;
+  logC: number;
+  logOdds: number;
+  cActive: boolean;
+}
+
+/** The components' logs for one protocol under one core fit, exactly as scoreProtocol builds them. */
+function partsOf(p: SnapshotProtocol, snapshot: Snapshot, fit: CoreFit): PartRow {
+  const age = ageDays(snapshot.as_of, p.listed_at);
+  const key = catKey(p);
+  const peerAdj = fit.peer_adj[key] ?? 0;
+  const tvl = Math.max(p.tvl_usd, 1);
+  const oddsBase = fit.odds[key] ?? fit.global_odds;
+  const lineLog = fit.intercept + fit.slope * Math.log10(tvl) + peerAdj;
+  const growth = growthFeature(p.change_7d);
+  const maturity = maturityFeature(age, fit.median_fit_age);
+  return {
+    actual: p.mcap_usd ?? 0,
+    logA: lineLog,
+    logB: lineLog + Math.log10(1 + 0.25 * growth) + Math.log10(0.7 + 0.3 * maturity),
+    logC: lineLog + fit.growth_coef * growth + fit.maturity_coef * maturity,
+    logOdds: Math.log10(0.6 + 0.8 * oddsBase),
+    cActive: (fit.peer_n[key] ?? 0) > 0,
+  };
+}
+
+/** Combine a protocol's component logs under weights `w`, the guard applied, in log10. */
+function combinedLog(parts: PartRow, w: { a: number; b: number; c: number }): number {
+  let wa = w.a;
+  let wb = w.b;
+  let wc = parts.cActive ? w.c : 0;
+  let sum = wa + wb + wc;
+  if (sum <= 0) {
+    // The chosen weighting gives no active component a vote (it can happen when the chosen
+    // point is C alone and the guard abstains): fall back to equal weights over the active
+    // components rather than score nothing.
+    wa = 1;
+    wb = 1;
+    wc = parts.cActive ? 1 : 0;
+    sum = wa + wb + wc;
   }
-  return fit;
+  return (wa * parts.logA + wb * parts.logB + wc * parts.logC) / sum;
 }
 
-/** Fit the whole model on the snapshot: recency-weighted fits, stacked weights, the guard. */
-export function fitModel(snapshot: Snapshot): FitParams {
-  return fitModelWith(snapshot, { recency: true, stacking: true });
+/** The fixed grid of combination weightings the stacking chooses among (log-space weights). */
+const STACK_GRID: Array<{ label: string; a: number; b: number; c: number }> = [
+  { label: 'A only', a: 1, b: 0, c: 0 },
+  { label: 'B only', a: 0, b: 1, c: 0 },
+  { label: 'C only', a: 0, b: 0, c: 1 },
+  { label: 'A+B equal', a: 0.5, b: 0.5, c: 0 },
+  { label: 'A+C equal', a: 0.5, b: 0, c: 0.5 },
+  { label: 'B+C equal', a: 0, b: 0.5, c: 0.5 },
+  { label: 'A+B+C equal', a: 1 / 3, b: 1 / 3, c: 1 / 3 },
+  { label: 'A1 B2 C2', a: 0.2, b: 0.4, c: 0.4 },
+  { label: 'A2 B1 C1', a: 0.5, b: 0.25, c: 0.25 },
+  { label: 'A1 B1 C2', a: 0.25, b: 0.25, c: 0.5 },
+];
+
+/**
+ * Scheme-aware stacking: choose the ensemble's combination weights from STACK_GRID by three
+ * inner schemes computed on this fit set alone — five-fold cross-validation, a walk-forward
+ * split at the fit set's median listing date, and leave-one-category-out (the median of the
+ * per-category median errors, categories with fewer than two fitted protocols skipped).
+ * The selection score is the plain mean of the three scheme medians; the lowest wins, ties
+ * going to the earlier grid point. Every fit inside a scheme sees only that scheme's
+ * training protocols, and no held-out data from any outer split is ever consulted.
+ */
+function chooseStackWeights(snapshot: Snapshot): { weights: { a: number; b: number; c: number }; label: string; stack: FitParams['stack'] } {
+  const rows = fitSet(snapshot.protocols);
+  const errorsFor = (parts: PartRow[], w: { a: number; b: number; c: number }): number[] =>
+    parts.map((pt) => Math.abs(combinedLog(pt, w) + pt.logOdds - Math.log10(Math.max(pt.actual, 1))));
+
+  const cvParts: PartRow[] = [];
+  for (let fold = 0; fold < FOLDS; fold++) {
+    const train = snapshot.protocols.filter((p) => hash32(p.slug) % FOLDS !== fold);
+    const foldFit = fitModelCore(subSnapshot(snapshot, train));
+    for (const p of rows.filter((p) => hash32(p.slug) % FOLDS === fold)) cvParts.push(partsOf(p, snapshot, foldFit));
+  }
+
+  const dated = rows.filter((p) => p.listed_at !== null).sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : a.listed_at! > b.listed_at! ? 1 : 0));
+  const wfCutoff = dated.length === 0 ? snapshot.as_of : dated[Math.floor(dated.length / 2)]!.listed_at!;
+  const wfTrainProtos = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at < wfCutoff);
+  const wfFit = fitModelCore(subSnapshot(snapshot, wfTrainProtos.length > 0 ? wfTrainProtos : snapshot.protocols));
+  const wfParts = dated.filter((p) => p.listed_at! >= wfCutoff).map((p) => partsOf(p, snapshot, wfFit));
+
+  const byCat = new Map<string, SnapshotProtocol[]>();
+  for (const p of rows) {
+    const key = catKey(p);
+    if (!byCat.has(key)) byCat.set(key, []);
+    byCat.get(key)!.push(p);
+  }
+  const lcoParts: PartRow[][] = [];
+  for (const key of [...byCat.keys()].sort()) {
+    const catRows = byCat.get(key)!;
+    if (catRows.length < 2) continue;
+    const train = snapshot.protocols.filter((p) => catKey(p) !== key);
+    const catFit = fitModelCore(subSnapshot(snapshot, train));
+    lcoParts.push(catRows.map((p) => partsOf(p, snapshot, catFit)));
+  }
+
+  let best: { weights: { a: number; b: number; c: number }; label: string; stack: FitParams['stack'] } | null = null;
+  for (const cand of STACK_GRID) {
+    const cv = median(errorsFor(cvParts, cand)) ?? 0;
+    const wf = wfParts.length === 0 ? cv : (median(errorsFor(wfParts, cand)) ?? cv);
+    const catMedians = lcoParts.map((parts) => median(errorsFor(parts, cand)) ?? 0);
+    const lco = catMedians.length === 0 ? cv : (median(catMedians) ?? cv);
+    const selection = (cv + wf + lco) / 3;
+    if (best === null || selection < best.stack.selection) {
+      best = {
+        weights: { a: cand.a, b: cand.b, c: cand.c },
+        label: cand.label,
+        stack: { cv: round4(cv), walk_forward: round4(wf), leave_category_out: round4(lco), selection: round4(selection) },
+      };
+    }
+  }
+  return best!;
+}
+
+/** Fit the whole model on the snapshot: the core fit plus its stacked combination weights. */
+export function fitModel(snapshot: Snapshot, opts: { recency?: boolean } = {}): FitParams {
+  const core = fitModelCore(snapshot, opts.recency === true);
+  if (opts.recency === true) {
+    // The ablation's recency variant: recency-weighted fits under radar-fit-6's equal weights.
+    // Its stack figures are never displayed; the shipped fit below computes the real ones.
+    return { ...core, weights: { a: 1 / 3, b: 1 / 3, c: 1 / 3 }, weights_label: 'A+B+C equal', stack: { cv: 0, walk_forward: 0, leave_category_out: 0, selection: 0 } };
+  }
+  const chosen = chooseStackWeights(snapshot);
+  return { ...core, weights: chosen.weights, weights_label: chosen.label, stack: chosen.stack };
 }
 
 // ---------------------------------------------------------------- validation
@@ -786,13 +802,13 @@ function subSnapshot(snapshot: Snapshot, protocols: SnapshotProtocol[]): Snapsho
  * line, peer figures, launch odds and the age curve alike), then asked for the printed number
  * of each held-out protocol, as if it were pre-token.
  */
-export function crossValidatePairs(snapshot: Snapshot, terms: TermFlags = {}): CvPair[] {
+export function crossValidatePairs(snapshot: Snapshot, terms: TermFlags = {}, fitOpts: { recency?: boolean } = {}): CvPair[] {
   const rows = fitSet(snapshot.protocols);
   const pairs: CvPair[] = [];
   for (let fold = 0; fold < FOLDS; fold++) {
     const train = snapshot.protocols.filter((p) => hash32(p.slug) % FOLDS !== fold);
     const test = rows.filter((p) => hash32(p.slug) % FOLDS === fold);
-    const foldFit = fitModelWith(subSnapshot(snapshot, train), { recency: terms.recency !== false, stacking: terms.stacking !== false });
+    const foldFit = fitModel(subSnapshot(snapshot, train), fitOpts);
     for (const p of test) {
       pairs.push({ slug: p.slug, category: catKey(p), actual: p.mcap_usd!, predicted: scoreProtocol(p, snapshot, foldFit, terms).implied });
     }
@@ -851,31 +867,34 @@ export function validateModel(snapshot: Snapshot): { validation: Validation; hal
   }
   const looScore = scorePredictions(looPairs);
 
-  const ablationSpecs: Array<{ term: string; label: string; variant: 'without' | 'with'; terms: TermFlags }> = [
-    { term: 'ensemble', label: 'The guarded, stacked ensemble, as shipped', variant: 'with', terms: {} },
-    { term: 'recency', label: 'Recency weighting (every fit weighted toward recent listings)', variant: 'without', terms: { recency: false } },
-    { term: 'stacking', label: 'Stacked component weights (chosen inside the training data)', variant: 'without', terms: { stacking: false } },
+  const ablationSpecs: Array<{ term: string; label: string; variant: 'without' | 'with'; terms: TermFlags; fitOpts?: { recency?: boolean } }> = [
+    { term: 'ensemble', label: 'The guarded ensemble with stacked weights, as shipped', variant: 'with', terms: {} },
     { term: 'comp_a', label: 'Component A alone (the radar-fit-4 core)', variant: 'without', terms: { comp_b: false, comp_c: false } },
     { term: 'comp_b', label: 'Component B alone (radar-fit-1\u2019s hand-set shrinkage)', variant: 'without', terms: { comp_a: false, comp_c: false } },
     { term: 'comp_c', label: 'Component C alone (radar-fit-5\u2019s fitted terms)', variant: 'without', terms: { comp_a: false, comp_b: false } },
+    { term: 'equal_weights', label: 'Equal component weights (radar-fit-6\u2019s combination)', variant: 'with', terms: { equal_weights: true } },
     { term: 'unguarded', label: 'The ensemble with the guard off (component C never abstains)', variant: 'with', terms: { guard: false } },
+    { term: 'recency', label: 'Recency-weighted fits, equal weights (the radar-fit-7 direction)', variant: 'with', terms: { equal_weights: true }, fitOpts: { recency: true } },
     { term: 'age_decay', label: 'Age-decayed odds in the value (plain odds instead)', variant: 'with', terms: { odds_age_decay: true } },
   ];
   const full = cvScore.median_abs_log10;
   const ablation: AblationRow[] = ablationSpecs.map((spec) => {
-    const score = scorePredictions(crossValidatePairs(snapshot, spec.terms));
+    const score = scorePredictions(crossValidatePairs(snapshot, spec.terms, spec.fitOpts ?? {}));
     const err = score.median_abs_log10;
     let kept: boolean;
     let verdict: string;
     if (spec.term === 'ensemble') {
       kept = true;
       verdict = 'the shipped model: every other row is scored against this error';
-    } else if (spec.term === 'recency' || spec.term === 'stacking') {
-      kept = true;
-      verdict = err > full ? 'kept: removing it raises the held-out error' : err < full ? 'kept: removing it would lower the error on these folds, printed as it fell' : 'kept: removing it changes nothing on these folds';
     } else if (spec.term === 'unguarded') {
       kept = false;
       verdict = err > full ? 'the guard earns its place: unguarded scores worse' : err < full ? 'unguarded scores better on these folds: the guard costs error here, printed as it fell' : 'the guard changes nothing on these folds';
+    } else if (spec.term === 'equal_weights') {
+      kept = false;
+      verdict = err > full ? 'stacking earns its place: equal weights score worse' : err < full ? 'equal weights score better on these folds: the stacking costs error here, printed as it fell' : 'the stacking changes nothing on these folds';
+    } else if (spec.term === 'recency') {
+      kept = false;
+      verdict = err > full ? 'dropped: recency-weighted fits raise the error' : err < full ? 'dropped: recency-weighted fits would lower the error on these folds, printed as it fell' : 'dropped: recency-weighted fits change nothing on these folds';
     } else if (spec.term === 'age_decay') {
       kept = false;
       verdict = err > full ? 'dropped: adding it raises the error' : err < full ? 'dropped: adding it would lower the error' : 'dropped: adding it changes nothing';
@@ -947,6 +966,9 @@ export interface BoardRow {
     comp_b_usd: number;
     comp_c_usd: number;
     comp_c_active: boolean;
+    w_a: number;
+    w_b: number;
+    w_c: number;
   };
   farm_steps: string[];
 }
@@ -981,6 +1003,9 @@ export interface RadarRow {
   comp_b_usd: number;
   comp_c_usd: number;
   comp_c_active: boolean;
+  w_a: number;
+  w_b: number;
+  w_c: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -1042,8 +1067,9 @@ export interface RadarData {
     global_odds: number;
     median_pre_age: number;
     age_curve: AgeCurve;
-    stack_weights: { a: number; b: number; c: number };
-    stack_label: string;
+    weights: { a: number; b: number; c: number };
+    weights_label: string;
+    stack: { cv: number; walk_forward: number; leave_category_out: number; selection: number };
   };
   validation: Validation;
   accounting: Accounting;
@@ -1067,7 +1093,7 @@ export class SnapshotError extends Error {
 
 /**
  * One protocol's full scoring: the ensemble's implied value, its value-at-launch part (the
- * same stacked weighted mean before the odds factor), the launch odds, and each component's own
+ * same geometric mean before the odds factor), the launch odds, and each component's own
  * implied value for the detail view.
  */
 export function scoreProtocol(
@@ -1089,11 +1115,14 @@ export function scoreProtocol(
   compB: number;
   compC: number;
   compCActive: boolean;
+  /** The effective combination weights on this row, after component drops and the guard. */
+  weights: { a: number; b: number; c: number };
 } {
   const age = ageDays(snapshot.as_of, p.listed_at);
   const key = catKey(p);
   const peerAdj = fit.peer_adj[key] ?? 0;
   const peerMultiple = fit.peer_multiple[key] ?? fit.global_median_multiple;
+  const tvl = Math.max(p.tvl_usd, 1);
   const oddsBase = fit.odds[key] ?? fit.global_odds;
   const ageFactor = ageFactorAt(fit.age_curve, age ?? fit.median_pre_age);
   const odds = Math.min(0.97, Math.max(0.01, round4(oddsBase * ageFactor)));
@@ -1105,20 +1134,44 @@ export function scoreProtocol(
   const logOdds = Math.log10(oddsMult);
   // The three components, in log10, before the odds factor. They share the fitted line, the
   // peer adjustment and the odds factor; only the shrinkage treatment differs.
-  const comp = componentsOf(p, snapshot, fit);
+  const lineLog = fit.intercept + fit.slope * Math.log10(tvl) + peerAdj;
+  const growth = growthFeature(p.change_7d);
+  const maturity = maturityFeature(age, fit.median_fit_age);
+  const logA = lineLog;
+  const logB = lineLog + Math.log10(1 + 0.25 * growth) + Math.log10(0.7 + 0.3 * maturity);
+  const logC = lineLog + fit.growth_coef * growth + fit.maturity_coef * maturity;
   // The guard: component C abstains where the protocol's category has no live-token protocol
   // in the fit set — unless C is the only component asked for, as in its ablation row, or the
   // guard itself is switched off, as in the unguarded ablation row.
+  const seen = (fit.peer_n[key] ?? 0) > 0;
   const wantA = terms.comp_a !== false;
   const wantB = terms.comp_b !== false;
   const wantC = terms.comp_c !== false;
-  const compCActive = wantC && (comp.cSeen || terms.guard === false || (!wantA && !wantB));
-  // The shipped combination is the fit's stacked weights, renormalised over the active
-  // components. A switch that forces a component subset (an ablation row) or switches the
-  // stacking off scores that subset with equal weights instead, as the earlier versions did.
-  const forced = terms.comp_a === false || terms.comp_b === false || terms.comp_c === false || terms.stacking === false;
-  const weights = forced ? { a: 1, b: 1, c: 1 } : fit.stack_weights;
-  const meanLog = combineLogs({ a: comp.logA, b: comp.logB, c: comp.logC }, weights, { a: wantA, b: wantB, c: compCActive });
+  const compCActive = wantC && (seen || terms.guard === false || (!wantA && !wantB));
+  // The combination: the fit's stacked weights over the components still in play, dropped
+  // components' weights removed and the rest renormalized; equal weights when the ablation
+  // asks for radar-fit-6's combination. If the surviving weights sum to nothing (the chosen
+  // point was C alone and the guard has abstained), fall back to equal weights over the
+  // active components, as the stacking's own combiner does.
+  const baseW = terms.equal_weights === true ? { a: 1, b: 1, c: 1 } : fit.weights;
+  let wa = wantA ? baseW.a : 0;
+  let wb = wantB ? baseW.b : 0;
+  let wc = compCActive ? baseW.c : 0;
+  let wSum = wa + wb + wc;
+  if (wSum <= 0) {
+    wa = wantA ? 1 : 0;
+    wb = wantB ? 1 : 0;
+    wc = compCActive ? 1 : 0;
+    wSum = wa + wb + wc;
+    if (wSum <= 0) {
+      wa = 1;
+      wSum = 1;
+    }
+  }
+  const meanLog = (wa * logA + wb * logB + wc * logC) / wSum;
+  const effA = wa / wSum;
+  const effB = wb / wSum;
+  const effC = wc / wSum;
   const asImplied = (log: number): number => Math.max(1, Math.min(100_000_000_000_000, Math.round(Math.pow(10, log + logOdds))));
   const conditional = Math.max(1, Math.round(Math.pow(10, meanLog)));
   const implied = asImplied(meanLog);
@@ -1132,10 +1185,11 @@ export function scoreProtocol(
     age,
     peerMultiple,
     peerAdj,
-    compA: asImplied(comp.logA),
-    compB: asImplied(comp.logB),
-    compC: asImplied(comp.logC),
+    compA: asImplied(logA),
+    compB: asImplied(logB),
+    compC: asImplied(logC),
     compCActive,
+    weights: { a: round4(effA), b: round4(effB), c: round4(effC) },
   };
 }
 
@@ -1194,6 +1248,9 @@ export function buildBoard(snapshot: Snapshot, fit: FitParams, halfWidths: { per
         comp_b_usd: s.compB,
         comp_c_usd: s.compC,
         comp_c_active: s.compCActive,
+        w_a: s.weights.a,
+        w_b: s.weights.b,
+        w_c: s.weights.c,
       },
       farm_steps: farmSteps(p, s.age).map(stepText),
     };
@@ -1471,6 +1528,9 @@ export function radarRow(row: BoardRow): RadarRow {
     comp_b_usd: row.model.comp_b_usd,
     comp_c_usd: row.model.comp_c_usd,
     comp_c_active: row.model.comp_c_active,
+    w_a: row.model.w_a,
+    w_b: row.model.w_b,
+    w_c: row.model.w_c,
   };
 }
 
@@ -1497,8 +1557,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       global_odds: fit.global_odds,
       median_pre_age: fit.median_pre_age,
       age_curve: fit.age_curve,
-      stack_weights: { a: round4(fit.stack_weights.a), b: round4(fit.stack_weights.b), c: round4(fit.stack_weights.c) },
-      stack_label: fit.stack_label,
+      weights: fit.weights,
+      weights_label: fit.weights_label,
+      stack: fit.stack,
     },
     validation,
     accounting: accounting(snapshot, board),
